@@ -1,17 +1,68 @@
 """
 Récupère l'univers ET les fondamentaux en UNE SEULE requête par pays, via
-l'API TradingView Screener (scanner.tradingview.com), grâce au package
-tradingview-screener. Remplace l'ancienne architecture en deux temps
-(Wikipedia/Yahoo pour l'univers, puis un appel par titre pour les
-fondamentaux) — beaucoup plus rapide et beaucoup plus propre : le filtre
-"is_primary" intégré à la librairie exclut nativement les cross-listings.
+l'API TradingView Screener (scanner.tradingview.com). Remplace l'ancienne
+architecture en deux temps (Wikipedia/Yahoo pour l'univers, puis un appel
+par titre pour les fondamentaux) — beaucoup plus rapide et beaucoup plus
+propre.
+
+L'API est appelée directement avec `requests` (comme fetch_dividends.py).
+On passait auparavant par le package tradingview-screener, retiré de PyPI
+et de GitHub début décembre 2026 : la requête envoyée ci-dessous est
+exactement celle que construisait sa dernière version (3.2.2, licence MIT).
 """
 import json
 import os
 
-from tradingview_screener import Query, col
+import requests
 
 from config import TV_MARKETS, TV_COUNTRY_NAMES, MAX_UNIVERSE_PER_COUNTRY
+
+SCANNER_URL = "https://scanner.tradingview.com/{market}/scan"
+
+# En-têtes repris de tradingview-screener 3.2.2 (ceux qu'acceptait déjà le
+# scanner pour cette requête).
+SCANNER_HEADERS = {
+    "authority": "scanner.tradingview.com",
+    "sec-ch-ua": '" Not A;Brand";v="99", "Chromium";v="98", "Google Chrome";v="98"',
+    "accept": "text/plain, */*; q=0.01",
+    "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+    "sec-ch-ua-mobile": "?0",
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)"
+                  "Chrome/98.0.4758.102 Safari/537.36",
+    "sec-ch-ua-platform": '"Windows"',
+    "origin": "https://www.tradingview.com",
+    "sec-fetch-site": "same-site",
+    "sec-fetch-mode": "cors",
+    "sec-fetch-dest": "empty",
+    "referer": "https://www.tradingview.com/",
+    "accept-language": "en-US,en;q=0.9,it;q=0.8",
+}
+
+
+def _type_is(t, typespecs_op=None, typespecs=None):
+    operands = [{"expression": {"left": "type", "operation": "equal", "right": t}}]
+    if typespecs_op:
+        operands.append({"expression": {"left": "typespecs", "operation": typespecs_op, "right": typespecs}})
+    return {"operation": {"operator": "and", "operands": operands}}
+
+
+# Filtre de TYPE de titre que tradingview-screener ajoutait à chaque requête
+# (STOCKS_QUERY["filter2"]) : actions ordinaires ou préférentielles,
+# certificats de dépôt (ADR...), fonds hors ETF / fonds communs / fonds
+# fermés, et jamais de pré-introduction en bourse. À conserver tel quel :
+# le retirer ferait entrer ETF, warrants, etc. dans l'univers.
+STOCK_TYPES_FILTER = {
+    "operator": "and",
+    "operands": [
+        {"operation": {"operator": "or", "operands": [
+            _type_is("stock", "has", ["common"]),
+            _type_is("stock", "has", ["preferred"]),
+            _type_is("dr"),
+            _type_is("fund", "has_none_of", ["etf", "mutual", "closedend"]),
+        ]}},
+        {"expression": {"left": "typespecs", "operation": "has_none_of", "right": ["pre-ipo"]}},
+    ],
+}
 
 # Tous les montants financiers (capitalisation, bénéfice, EBITDA, valeur
 # d'entreprise, capitaux propres, cash-flow, dividendes par action) sont
@@ -42,8 +93,9 @@ FX_TO_EUR = _load_fx()
 
 
 def _num(v):
-    """Nombre ou None — les cellules vides du DataFrame arrivent en NaN,
-    qui n'est pas None et fausserait les replis (« si absent, prendre... »)."""
+    """Nombre ou None. Les cellules vides arrivent désormais en None ; garde
+    aussi le cas NaN (ancien DataFrame pandas), qui n'est pas None et
+    fausserait les replis (« si absent, prendre... »)."""
     if v is None:
         return None
     try:
@@ -92,8 +144,8 @@ EXCLUDED_EXCHANGE_PREFIXES = ("EUROTLX:",)
 NAME_TO_COUNTRY_CODE = {v: k for k, v in TV_COUNTRY_NAMES.items()}
 
 # Champs demandés à TradingView, dans l'ordre où ils reviennent dans les
-# lignes de résultat (le premier "ticker"/"name" est toujours en tête,
-# ajouté automatiquement par la librairie).
+# lignes de résultat (le symbole complet, ex. "EURONEXT:OR", est ajouté en
+# tête sous la clé "ticker" par _scan).
 FIELDS = [
     "description",                              # nom complet de l'entreprise ("name" ne renvoie que le ticker court)
     "isin",                                     # code ISIN — NOM DE CHAMP NON CONFIRMÉ, à vérifier au premier run avec --debug
@@ -136,6 +188,40 @@ FIELDS = [
     "recommendation_mark",                      # note des analystes (FactSet, -1 à 1) — NOM DE CHAMP NON CONFIRMÉ, à vérifier au premier run
     "currency",                                 # devise RÉELLE de cotation du prix — NOM NON CONFIRMÉ, à vérifier au premier run. Essentiel pour les actions britanniques cotées en pence (GBX) plutôt qu'en livres (GBP) : sans ce champ, on suppose GBP pour tout titre GB, ce qui fausse la valorisation d'un facteur ~100 pour les titres en GBX.
 ]
+
+
+def _scan(markets, mcap_floor, limit):
+    """Une requête au scanner TradingView : titres des `markets` dont la
+    capitalisation (USD) dépasse `mcap_floor`, triés par capitalisation
+    décroissante. Retourne (nombre total trouvé, liste de dicts) — chaque
+    dict a la clé "ticker" puis une clé par champ de FIELDS (None si vide)."""
+    markets = list(markets)
+    url = SCANNER_URL.format(market=markets[0] if len(markets) == 1 else "global")
+    payload = {
+        "markets": markets,
+        "symbols": {},
+        "options": {"lang": "en"},
+        "columns": FIELDS,
+        "filter": [{"left": "market_cap_basic", "operation": "egreater", "right": mcap_floor}],
+        "filter2": STOCK_TYPES_FILTER,
+        "sort": {"sortBy": "market_cap_basic", "sortOrder": "desc", "nullsFirst": False},
+        "range": [0, limit],
+        # Refuse les noms de champs inconnus plutôt que de renvoyer des
+        # colonnes vides en silence.
+        "ignore_unknown_fields": False,
+        "price_conversion": USD_CONVERSION,
+    }
+    r = requests.post(url, json=payload, headers=SCANNER_HEADERS, timeout=60)
+    if not r.ok:
+        raise RuntimeError(f"Scanner TradingView {url} : HTTP {r.status_code} — {r.text[:500]}")
+    data = r.json()
+    rows = [{"ticker": item["s"], **dict(zip(FIELDS, item["d"]))} for item in data.get("data") or []]
+    return data.get("totalCount", len(rows)), rows
+
+
+def _print_sample(rows, n):
+    for row in rows[:n]:
+        print("   ", {k: v for k, v in row.items() if v is not None})
 
 
 def _row_to_record(row, country_code):
@@ -293,24 +379,15 @@ def fetch_country_stocks(country_code, mcap_floor, max_results=MAX_UNIVERSE_PER_
     if not market:
         raise ValueError(f"Pas de marché TradingView configuré pour {country_code}")
 
-    query = (
-        Query()
-        .select(*FIELDS)
-        .set_markets(market)
-        .where(col("market_cap_basic") >= mcap_floor)
-        .limit(max_results)
-        .order_by("market_cap_basic", ascending=False)
-        .set_property("price_conversion", USD_CONVERSION)
-    )
-
-    total, df = query.get_scanner_data()
+    total, rows = _scan([market], mcap_floor, max_results)
 
     if debug:
-        print(f"  [TradingView] {country_code} : {total} titres trouvés au total, colonnes -> {list(df.columns)}")
-        print(f"  [TradingView] échantillon :\n{df.head(3).to_string()}")
+        print(f"  [TradingView] {country_code} : {total} titres trouvés au total, {len(rows)} reçus")
+        print("  [TradingView] échantillon :")
+        _print_sample(rows, 3)
 
     out = []
-    for _, row in df.iterrows():
+    for row in rows:
         ticker = row.get("ticker")
         if not ticker or ticker.startswith(EXCLUDED_EXCHANGE_PREFIXES):
             continue
@@ -340,28 +417,19 @@ def fetch_euronext_bucket(mcap_floor, max_results=MAX_UNIVERSE_PER_COUNTRY, debu
     target_countries = countries or EURONEXT_COUNTRIES
     markets = [TV_MARKETS[c] for c in target_countries if c in TV_MARKETS]
 
-    query = (
-        Query()
-        .select(*FIELDS)
-        .set_markets(*markets)
-        .where(col("market_cap_basic") >= mcap_floor)
-        .limit(max_results * len(markets))
-        .order_by("market_cap_basic", ascending=False)
-        .set_property("price_conversion", USD_CONVERSION)
-    )
-
-    total, df = query.get_scanner_data()
+    total, rows = _scan(markets, mcap_floor, max_results * len(markets))
 
     if debug:
         print(f"  [TradingView] Euronext groupé ({', '.join(markets)}) : {total} titres trouvés au total")
-        print(f"  [TradingView] échantillon :\n{df.head(5).to_string()}")
+        print("  [TradingView] échantillon :")
+        _print_sample(rows, 5)
 
     # reverse-lookup : nom TradingView du pays -> notre code pays
     name_to_code = {v: k for k, v in TV_COUNTRY_NAMES.items() if k in target_countries}
 
     buckets = {c: [] for c in target_countries}
     unmatched = 0
-    for _, row in df.iterrows():
+    for row in rows:
         ticker = row.get("ticker")
         if not ticker or ticker.startswith(EXCLUDED_EXCHANGE_PREFIXES):
             continue

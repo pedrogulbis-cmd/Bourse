@@ -1,0 +1,26 @@
+name: TEST dépendances (temporaire)
+on:
+  push:
+    branches: [fix-tvdatafeed]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [pypi, panne-pypi]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Installation
+        env:
+          PIP_INDEX_URL: ${{ matrix.mode == 'panne-pypi' && 'https://pypi.invalid/simple' || '' }}
+          PIP_RETRIES: ${{ matrix.mode == 'panne-pypi' && '0' || '5' }}
+        run: |
+          [ -z "$PIP_INDEX_URL" ] && unset PIP_INDEX_URL
+          bash install-deps.sh requirements.txt requirements-tradingview.txt
+      - run: pip list | grep -iE "requests|tqdm|cryptography|tvdatafeed|websocket|pandas|numpy"
+      - run: python -c "import requests, tqdm, cryptography, pandas; from tvDatafeed import TvDatafeed, Interval; print('imports OK')"
+      - run: python fetch_fx_rates.py && python fetch_index_history.py --bars 10

@@ -1,0 +1,17 @@
+# Dépendances des scripts qui lisent TradingView (fetch_fx_rates.py,
+# fetch_index_history.py, fetch_holdings_history.py). À installer APRÈS
+# requirements.txt. Versions figées, copie de secours dans vendor/.
+#
+# tvdatafeed-enhanced : fork maintenu de tvdatafeed publié sur PyPI (même
+# module "tvDatafeed", même API). L'ancien dépôt GitHub rongardF/tvdatafeed
+# est devenu injoignable en décembre 2026.
+tvdatafeed-enhanced==2.2.1
+# Importé par tvdatafeed-enhanced mais absent de ses dépendances déclarées.
+websocket-client==1.9.2
+
+# Dépendances de tvdatafeed-enhanced
+pandas==3.1.2
+numpy==2.5.5
+python-dateutil==4.0.0
+tzdata==2026.6
+websockets==17.4

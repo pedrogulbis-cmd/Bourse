@@ -1,5 +1,20 @@
-requests>=2.31
-tqdm>=4.65
-cryptography>=42.0.0
-# tvdatafeed s'installe à part, dans les workflows qui en ont besoin (fork maintenu sur PyPI) :
-# pip install --upgrade --no-cache-dir tvdatafeed-enhanced websocket-client
+# Dépendances communes à tous les workflows.
+#
+# Versions FIGÉES : une nouvelle version publiée sur PyPI ne peut plus casser
+# un workflow sans prévenir. Chaque version listée ici a sa copie de secours
+# dans vendor/ (voir install-deps.sh) : si PyPI est injoignable ou qu'une
+# version a été retirée, l'installation se fait depuis le dépôt lui-même.
+#
+# Pour changer une version : modifier ce fichier ET régénérer vendor/
+# (commande en tête de install-deps.sh).
+requests==2.34.2
+tqdm==4.70.1
+cryptography==51.0.1
+
+# Dépendances des précédentes
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.21
+urllib3==2.8.0
+cffi==2.1.1
+pycparser==3.12

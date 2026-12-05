@@ -31,10 +31,8 @@ jobs:
           python-version: "3.12"
 
       - name: Installer les dépendances
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install --upgrade --no-cache-dir tvdatafeed-enhanced websocket-client
+        # PyPI d'abord, copie de secours vendor/ si ça échoue (voir install-deps.sh).
+        run: bash install-deps.sh requirements.txt requirements-tradingview.txt
 
       - name: Taux de change
         run: python fetch_fx_rates.py
@@ -54,5 +52,8 @@ jobs:
             echo "Aucun changement."
           else
             git commit -m "Taux de change et indices — $(date -u '+%Y-%m-%d %H:%M UTC')"
+            # Un autre workflow a pu pousser entre-temps (runs programmés parfois
+            # très retardés par GitHub) : on se remet à jour avant de pousser.
+            git pull --rebase
             git push
           fi

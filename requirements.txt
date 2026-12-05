@@ -1,5 +1,5 @@
 requests>=2.31
 tqdm>=4.65
 cryptography>=42.0.0
-# tvdatafeed s'installe différemment (pas un simple "pip install") :
-# pip install --upgrade --no-cache-dir git+https://github.com/rongardF/tvdatafeed.git
+# tvdatafeed s'installe à part, dans les workflows qui en ont besoin (fork maintenu sur PyPI) :
+# pip install --upgrade --no-cache-dir tvdatafeed-enhanced

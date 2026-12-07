@@ -2208,7 +2208,7 @@ async function initHoldingsSuffixSelector(){
 
 function init(){
   const versionEl = document.getElementById("appVersion");
-  if(versionEl) versionEl.textContent = "v7.45.0";
+  if(versionEl) versionEl.textContent = "v7.46.0";
   renderSwitcher();
   renderPlan();
   renderPortfolio();

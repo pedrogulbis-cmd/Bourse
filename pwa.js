@@ -95,7 +95,11 @@ function pwaUpdateManifest(){
     // start_url pointe vers index.html du MÊME dossier que la page courante —
     // le site vit dans un sous-dossier sur GitHub Pages, et on peut installer
     // depuis n'importe laquelle des 4 pages.
-    const dir = location.pathname.replace(/[^/]*$/, "");
+    // Adresses ABSOLUES obligatoires : le manifeste est servi en blob:, et une
+    // adresse relative ("/Bourse/index.html") ne peut pas être résolue par
+    // rapport à un blob: — le navigateur l'ignorait et prenait la page
+    // d'installation comme page de départ.
+    const dir = location.origin + location.pathname.replace(/[^/]*$/, "");
     const man = {
       name: "Le Grand Livre",
       short_name: "Grand Livre",

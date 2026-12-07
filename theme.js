@@ -36,6 +36,36 @@ function lglApplyTheme(pref){
 // pas seulement au DOMContentLoaded, pour éviter un flash de thème.
 lglApplyTheme(lglThemePref());
 
+/* ---------- reprise sur la dernière page (appli installée) ----------
+   Les 4 onglets sont 4 pages distinctes : rouverte depuis l'écran
+   d'accueil, l'appli repartait toujours de la même page (celle d'où elle
+   avait été installée). On retient la page courante et, au lancement de
+   l'appli seulement (sessionStorage vide), on y retourne. Dans un onglet
+   de navigateur classique, rien ne change. */
+(function(){
+  const PAGES = ["index.html", "search.html", "portfolio.html", "historique.html"];
+  const LAST_KEY = "lgl_last_page";
+  const page = location.pathname.split("/").pop() || "index.html";
+  let standalone = false;
+  try{
+    standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)
+      || window.navigator.standalone === true;
+  }catch(e){}
+  try{
+    if(standalone && !sessionStorage.getItem("lgl_launched")){
+      sessionStorage.setItem("lgl_launched", "1");
+      const last = localStorage.getItem(LAST_KEY);
+      if(last && last !== page && PAGES.includes(last)){
+        // masque la page de départ le temps de la redirection (pas de flash)
+        document.documentElement.style.visibility = "hidden";
+        location.replace(last);
+        return;
+      }
+    }
+    if(PAGES.includes(page)) localStorage.setItem(LAST_KEY, page);
+  }catch(e){ /* stockage indisponible : on reste sur la page de départ */ }
+})();
+
 function lglSetTheme(pref){
   try{ localStorage.setItem(LGL_THEME_KEY, pref); }catch(e){}
   lglApplyTheme(pref);

@@ -74,9 +74,20 @@ def load_snapshot(snapshot_dir=None):
         if snapshot_dir:
             with open(os.path.join(snapshot_dir, name), encoding="utf-8") as f:
                 return json.load(f)
-        r = requests.get(SNAPSHOT_URL + name, headers=HEADERS, timeout=120)
-        r.raise_for_status()
-        return r.json()
+        # raw.githubusercontent.com renvoie parfois une erreur passagère (503
+        # « Backend.max_conn reached ») : on réessaie avant d'abandonner.
+        for wait in (5, 15, 30, 60, 120, None):
+            try:
+                r = requests.get(SNAPSHOT_URL + name, headers=HEADERS, timeout=120)
+                r.raise_for_status()
+                return r.json()
+            except requests.RequestException as e:
+                status = e.response.status_code if e.response is not None else None
+                definitive = status is not None and status < 500 and status != 429
+                if wait is None or definitive:
+                    raise
+                print(f"  {name} : {e} — nouvel essai dans {wait} s", flush=True)
+                time.sleep(wait)
 
     manifest = read("data-snapshot-manifest.json")
     records = []
